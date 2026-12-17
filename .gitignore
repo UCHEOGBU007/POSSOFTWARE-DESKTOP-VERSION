@@ -1,0 +1,51 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+release/
+
+# Environment variables (contains Supabase keys!)
+.env
+.env.local
+.env.*.local
+
+# IDE and Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Debug logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# TypeScript
+*.tsbuildinfo
+
+# Vite
+vite.config.ts.timestamp-*.mjs
+
+# Package lock files (keep one, ignore the rest — pnpm preferred)
+package-lock.json
+yarn.lock
+supabase
+supabase_schema.sql
+
+# Keep deployable billing code and migrations visible to version control.
+!supabase/
+!supabase/migrations/
+!supabase/migrations/202611120001_billing_and_outlet_entitlements.sql
+!supabase/migrations/202611120002_admin_subscription_overrides.sql
+!supabase/migrations/202612150001_exclude_staff_from_merchants.sql
+!supabase/functions/
+!supabase/functions/admin-merchant/
+!supabase/functions/admin-merchant/index.ts

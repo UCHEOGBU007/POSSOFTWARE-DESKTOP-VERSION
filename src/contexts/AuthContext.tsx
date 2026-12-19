@@ -246,6 +246,81 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     restoreSessions();
   }, []);
 
+  useEffect(() => {
+    const activeOutlet = outletSession?.outlet;
+    if (!isConfigured || !activeOutlet) return;
+    const outletId = activeOutlet.id;
+
+    let active = true;
+    let requestInFlight = false;
+    let lastCurrency = activeOutlet.currency;
+    let lastTaxRate = activeOutlet.taxRate;
+    let hasLoggedError = false;
+
+    const refreshOutletSettings = async () => {
+      if (!active || requestInFlight || !navigator.onLine) return;
+      requestInFlight = true;
+      try {
+        const { data, error } = await supabase
+          .from("outlets")
+          .select("currency, tax_rate, updated_at")
+          .eq("id", outletId)
+          .maybeSingle();
+        if (error) throw error;
+        if (!data || !active) return;
+        hasLoggedError = false;
+
+        const currency = data.currency ?? "IDR";
+        const taxRate = Number(data.tax_rate ?? 7.5);
+        if (lastCurrency === currency && lastTaxRate === taxRate) return;
+
+        lastCurrency = currency;
+        lastTaxRate = taxRate;
+        setOutletSession((current) =>
+          current?.outlet.id === outletId
+            ? {
+                ...current,
+                outlet: {
+                  ...current.outlet,
+                  currency,
+                  taxRate,
+                  updatedAt: data.updated_at ?? current.outlet.updatedAt,
+                },
+              }
+            : current,
+        );
+        void db.outlets
+          .update(outletId, {
+            currency,
+            taxRate,
+            updatedAt: data.updated_at ?? new Date().toISOString(),
+            syncStatus: "synced",
+          })
+          .catch((cacheError) =>
+            console.error("Unable to refresh cached outlet settings:", cacheError),
+          );
+      } catch (error) {
+        if (!hasLoggedError) {
+          console.error("Unable to refresh outlet currency and tax settings:", error);
+          hasLoggedError = true;
+        }
+      } finally {
+        requestInFlight = false;
+      }
+    };
+
+    void refreshOutletSettings();
+    const timer = window.setInterval(refreshOutletSettings, 15_000);
+    window.addEventListener("focus", refreshOutletSettings);
+    window.addEventListener("online", refreshOutletSettings);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshOutletSettings);
+      window.removeEventListener("online", refreshOutletSettings);
+    };
+  }, [outletSession?.outlet.id]);
+
   // ============================================================
   // MERCHANT AUTH
   // ============================================================
@@ -448,27 +523,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ...merchantSession.merchant,
       ...data,
       updatedAt: new Date().toISOString(),
-      syncStatus: "pending",
+      syncStatus: isConfigured ? "synced" : "pending",
     };
-    await db.merchants.put(updated);
-    await syncRecord("merchants", updated);
+
+    if (isConfigured) {
+      const { error } = await supabase.rpc("save_merchant_settings", {
+        p_business_name: updated.businessName.trim(),
+        p_owner_name: updated.ownerName.trim(),
+        p_email: updated.email.trim().toLowerCase(),
+        p_phone: updated.phone.trim(),
+        p_address: updated.address ?? null,
+        p_currency: updated.currency,
+        p_tax_rate: updated.taxRate,
+      });
+      if (error) {
+        throw new Error(`Unable to save merchant settings: ${error.message}`);
+      }
+    }
+
     if (typeof data.taxRate === "number" || typeof data.currency === "string") {
       const outlets = await db.outlets
         .where("merchantId")
         .equals(updated.id)
         .toArray();
-      if (isConfigured) {
-        const outletUpdates: Record<string, string | number> = {};
-        if (typeof data.taxRate === "number")
-          outletUpdates.tax_rate = data.taxRate;
-        if (typeof data.currency === "string")
-          outletUpdates.currency = data.currency;
-        const { error } = await supabase
-          .from("outlets")
-          .update(outletUpdates)
-          .eq("merchant_id", updated.id);
-        if (error) throw error;
-      }
       await Promise.all(
         outlets.map((outlet) =>
           db.outlets.update(outlet.id, {
@@ -479,11 +556,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               ? { currency: data.currency }
               : {}),
             updatedAt: updated.updatedAt,
-            syncStatus: "synced",
+            syncStatus: isConfigured ? "synced" : "pending",
           }),
         ),
       );
     }
+
+    await db.merchants.put(updated);
     setMerchantSession({ merchant: updated });
     sessionStorage.setItem(
       MERCHANT_SESSION_KEY,

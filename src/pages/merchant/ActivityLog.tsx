@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { FileText, Filter, ShieldAlert, LoaderCircle } from "lucide-react";
+import {
+  FileSpreadsheet,
+  FileText,
+  Filter,
+  LoaderCircle,
+  ShieldAlert,
+} from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { db } from "@/db/database";
 import { getSupabaseConfigStatus, supabase } from "@/lib/supabase";
@@ -8,7 +14,8 @@ import Button from "@/components/ui/Button";
 import Badge from "@/components/ui/Badge";
 import Input from "@/components/ui/Input";
 import Select from "@/components/ui/Select";
-import { escapeHtml, formatDate } from "@/utils/helpers";
+import { formatDate } from "@/utils/helpers";
+import { useToast } from "@/components/ui/Toast";
 import type { AuditAction, AuditLog, Outlet } from "@/types";
 import LocalizedText from "@/components/ui/LocalizedText";
 import { translateText } from "@/contexts/LanguageContext";
@@ -23,6 +30,7 @@ const actionLabels: Record<AuditAction, string> = {
 export default function ActivityLog() {
   const { merchantSession } = useAuth();
   const merchant = merchantSession!.merchant;
+  const { success, error: showError } = useToast();
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [outlets, setOutlets] = useState<Outlet[]>([]);
   const [outletId, setOutletId] = useState("");
@@ -31,6 +39,32 @@ export default function ActivityLog() {
   const [dateTo, setDateTo] = useState("");
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfTools, setPdfTools] = useState<{
+    jsPDF: typeof import("jspdf").jsPDF;
+    autoTable: typeof import("jspdf-autotable").default;
+  } | null>(null);
+  const [pdfLoadError, setPdfLoadError] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    Promise.all([import("jspdf"), import("jspdf-autotable")])
+      .then(([pdfModule, tableModule]) => {
+        if (mounted) {
+          setPdfTools({
+            jsPDF: pdfModule.jsPDF,
+            autoTable: tableModule.default,
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        console.error("Unable to load PDF export tools:", error);
+        if (mounted) setPdfLoadError(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -171,22 +205,111 @@ export default function ActivityLog() {
     [logs],
   );
 
-  const printLog = () => {
-    const printWindow = window.open("", "_blank");
-    if (!printWindow || !filtered.length) return;
-    const rows = filtered
-      .map(
-        (log) =>
-          `<tr><td>${escapeHtml(formatDate(log.createdAt))}</td><td>${escapeHtml(outlets.find((outlet) => outlet.id === log.outletId)?.name ?? "Unknown")}</td><td>${escapeHtml(actionLabels[log.action])}</td><td>${escapeHtml(log.productName ?? log.receiptNumber ?? "-")}</td><td>${escapeHtml(log.actorName)}</td><td>${escapeHtml(log.details ?? "-")}</td></tr>`,
-      )
-      .join("");
-    const html = `<html><head><title>Merchant Activity Log</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#172033}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #d8dee9;padding:8px;text-align:left}th{background:#f1f5f9}h1{font-size:20px}</style></head><body><h1>Merchant Activity Log</h1><p>Generated ${escapeHtml(new Date().toLocaleString())} | ${filtered.length} events</p><table><thead><tr><th>Date</th><th>Outlet</th><th>Action</th><th>Product / Sale</th><th>By</th><th>Details</th></tr></thead><tbody>${rows}</tbody></table></body></html>`;
-    printWindow.onload = () => {
-      printWindow.print();
-      printWindow.close();
-    };
-    printWindow.document.write(html);
-    printWindow.document.close();
+  const downloadPdf = async () => {
+    if (!pdfTools) return;
+    setDownloadingPdf(true);
+    try {
+      const pdf = new pdfTools.jsPDF({
+        orientation: "landscape",
+        unit: "pt",
+        format: "a4",
+      });
+      const generatedAt = new Date().toLocaleString();
+      pdfTools.autoTable(pdf, {
+        head: [["Date", "Outlet", "Action", "Product / Sale", "By", "Details"]],
+        body: filtered.map((log) => [
+          formatDate(log.createdAt),
+          outlets.find((outlet) => outlet.id === log.outletId)?.name ?? "Unknown",
+          actionLabels[log.action],
+          log.productName ?? log.receiptNumber ?? "-",
+          log.actorRole ? `${log.actorName} (${log.actorRole})` : log.actorName,
+          log.details ?? "-",
+        ]),
+        startY: 62,
+        margin: { left: 32, right: 32, bottom: 30 },
+        styles: { fontSize: 8, cellPadding: 5, overflow: "linebreak" },
+        headStyles: { fillColor: [30, 64, 175] },
+        columnStyles: {
+          0: { cellWidth: 92 },
+          1: { cellWidth: 105 },
+          2: { cellWidth: 95 },
+          3: { cellWidth: 120 },
+          4: { cellWidth: 105 },
+          5: { cellWidth: "auto" },
+        },
+        didDrawPage: (data) => {
+          pdf.setFontSize(15);
+          pdf.text("Merchant Activity Log", data.settings.margin.left, 28);
+          pdf.setFontSize(8);
+          pdf.text(
+            `Generated ${generatedAt} | ${filtered.length} events`,
+            data.settings.margin.left,
+            44,
+          );
+          pdf.text(
+            `Page ${data.pageNumber}`,
+            pdf.internal.pageSize.getWidth() - data.settings.margin.right,
+            pdf.internal.pageSize.getHeight() - 12,
+            { align: "right" },
+          );
+        },
+      });
+
+      const fileName = `merchant-activity-${new Date().toISOString().slice(0, 10)}.pdf`;
+      const pdfBlob = pdf.output("blob");
+      const file = new File([pdfBlob], fileName, {
+        type: "application/pdf",
+      });
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: "Merchant Activity Log" });
+      } else {
+        const url = URL.createObjectURL(pdfBlob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      success("Activity report downloaded.");
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      showError(
+        error instanceof Error ? error.message : "Unable to download the PDF.",
+      );
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const downloadExcel = () => {
+    const rows = [
+      ["Date", "Outlet", "Action", "Product / Sale", "By", "Role", "Details"],
+      ...filtered.map((log) => [
+        formatDate(log.createdAt),
+        outlets.find((outlet) => outlet.id === log.outletId)?.name ?? "Unknown",
+        actionLabels[log.action],
+        log.productName ?? log.receiptNumber ?? "-",
+        log.actorName,
+        log.actorRole ?? "-",
+        log.details ?? "-",
+      ]),
+    ];
+    const csv = rows
+      .map((row) => row.map(escapeCsvCell).join(","))
+      .join("\r\n");
+    const blob = new Blob([`\uFEFF${csv}`], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `merchant-activity-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
   return (
@@ -246,11 +369,28 @@ export default function ActivityLog() {
               ]}
             />
           </div>
-          <Button
-            variant="secondary"
-            icon={<FileText size={15} />}
-            onClick={printLog}
-          ><LocalizedText source={"Print / PDF"} /></Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              icon={<FileText size={15} />}
+              loading={!pdfTools && !pdfLoadError || downloadingPdf}
+              disabled={pdfLoadError}
+              onClick={() => void downloadPdf()}
+            >
+              <LocalizedText
+                source={
+                  pdfLoadError
+                    ? "PDF export unavailable"
+                    : "Download PDF"
+                }
+              />
+            </Button>
+            <Button
+              variant="secondary"
+              icon={<FileSpreadsheet size={15} />}
+              onClick={downloadExcel}
+            ><LocalizedText source={"Download Excel (.csv)"} /></Button>
+          </div>
         </div>
         <div className="bg-pos-card border border-pos-border rounded-xl overflow-x-auto">
           <table className="w-full min-w-190 text-sm">
@@ -340,4 +480,9 @@ export default function ActivityLog() {
       </div>
     </div>
   );
+}
+
+function escapeCsvCell(value: string) {
+  const safeValue = /^[\t\r ]*[=+\-@]/.test(value) ? `'${value}` : value;
+  return `"${safeValue.replace(/"/g, '""')}"`;
 }

@@ -4,8 +4,11 @@ import { useAuth } from "@/contexts/AuthContext";
 import Header from "@/components/layout/Header";
 import { StatCard } from "@/components/ui/Card";
 import type { Sale, Outlet } from "@/types";
-import { db } from "@/db/database";
 import { formatCurrency, getMonthStart, getTodayStart } from "@/utils/helpers";
+import {
+  loadCompletedMerchantSales,
+  loadMerchantOutlets,
+} from "@/lib/merchantAnalytics";
 import LocalizedText from "@/components/ui/LocalizedText";
 import { translateText } from "@/contexts/LanguageContext";
 
@@ -14,32 +17,41 @@ export default function MerchantReports() {
   const merchant = merchantSession!.merchant;
   const [outlets, setOutlets] = useState<Outlet[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
-  const [_loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    let mounted = true;
     const load = async () => {
-      const outs = await db.outlets
-        .where("merchantId")
-        .equals(merchant.id)
-        .toArray();
-      setOutlets(outs);
-      const outletIds = outs.map((o) => o.id);
-      const monthStart = getMonthStart();
-      let allSales: Sale[] = [];
-      for (const oid of outletIds) {
-        const s = await db.sales
-          .where("outletId")
-          .equals(oid)
-          .filter((s) => s.createdAt >= monthStart && s.status === "completed")
-          .toArray();
-        allSales = [...allSales, ...s];
+      setLoading(true);
+      setLoadError(false);
+      try {
+        const monthStart = getMonthStart();
+        const availableOutlets = await loadMerchantOutlets(
+          merchant.id,
+          merchant.currency,
+          merchant.taxRate,
+        );
+        const reportSales = await loadCompletedMerchantSales(
+          availableOutlets.map((outlet) => outlet.id),
+          monthStart,
+        );
+        if (!mounted) return;
+        setOutlets(availableOutlets);
+        setSales(reportSales);
+      } catch (error) {
+        console.error("Unable to load merchant report:", error);
+        if (mounted) setLoadError(true);
+      } finally {
+        if (mounted) setLoading(false);
       }
-      allSales.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      setSales(allSales);
-      setLoading(false);
     };
-    load();
-  }, [merchant.id]);
+    void load();
+    return () => {
+      mounted = false;
+    };
+  }, [merchant.id, reloadKey]);
 
   const todayStart = getTodayStart();
   const todaySales = sales.filter((s) => s.createdAt >= todayStart);
@@ -56,34 +68,83 @@ export default function MerchantReports() {
       count: sales.filter((s) => s.outletId === o.id).length,
     }))
     .sort((a, b) => b.revenue - a.revenue);
+  const currencyMismatch = outlets.some(
+    (outlet) =>
+      outlet.currency && outlet.currency !== merchant.currency,
+  );
 
   return (
     <div>
       <Header title={translateText("Reports")} subtitle={translateText("Business performance overview")} />
       <div className="p-4 sm:p-6 space-y-6">
+        {currencyMismatch && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-300"
+          >
+            <LocalizedText source={"Outlet currency settings differ from your merchant currency. Totals are shown in"} />
+            {translateText(" ")}
+            <strong>{merchant.currency}</strong>
+            {translateText(". ")}
+            <LocalizedText source={"No currency conversion is applied. Save merchant settings to synchronize all outlets."} />
+          </div>
+        )}
+        {loadError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300"
+          >
+            <LocalizedText source={"Reports could not be refreshed. Check your connection and try again."} />
+            <button
+              type="button"
+              onClick={() => setReloadKey((key) => key + 1)}
+              className="font-medium underline underline-offset-2"
+            >
+              <LocalizedText source={"Retry"} />
+            </button>
+          </div>
+        )}
         {/* Stat Cards Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             label={translateText("Today's Revenue")}
-            value={formatCurrency(todayRevenue)}
+            value={
+              loading
+                ? "..."
+                : loadError
+                  ? "—"
+                  : formatCurrency(todayRevenue, merchant.currency)
+            }
             icon={<TrendingUp size={20} />}
             iconColor="text-emerald-400"
           />
           <StatCard
             label={translateText("Today's Sales")}
-            value={todaySales.length.toString()}
+            value={loading ? "..." : loadError ? "—" : todaySales.length.toString()}
             icon={<BarChart2 size={20} />}
             iconColor="text-blue-400"
           />
           <StatCard
             label={translateText("Monthly Revenue")}
-            value={formatCurrency(monthRevenue)}
+            value={
+              loading
+                ? "..."
+                : loadError
+                  ? "—"
+                  : formatCurrency(monthRevenue, merchant.currency)
+            }
             icon={<TrendingUp size={20} />}
             iconColor="text-violet-400"
           />
           <StatCard
             label={translateText("Avg Order Value")}
-            value={formatCurrency(avgOrderValue)}
+            value={
+              loading
+                ? "..."
+                : loadError
+                  ? "—"
+                  : formatCurrency(avgOrderValue, merchant.currency)
+            }
             icon={<BarChart2 size={20} />}
             iconColor="text-amber-400"
           />
@@ -94,7 +155,15 @@ export default function MerchantReports() {
           <div className="px-4 sm:px-6 py-4 border-b border-pos-border">
             <h3 className="font-semibold text-pos-text text-sm sm:text-base"><LocalizedText source={"Revenue by Outlet (This Month)"} /></h3>
           </div>
-          {outletRevenue.length === 0 ? (
+          {loading ? (
+            <div className="py-12 text-center text-pos-muted text-sm">
+              <LocalizedText source={"Loading report data..."} />
+            </div>
+          ) : loadError ? (
+            <div className="py-12 text-center text-pos-muted text-sm">
+              <LocalizedText source={"Report data is unavailable until refresh succeeds."} />
+            </div>
+          ) : outletRevenue.length === 0 ? (
             <div className="py-12 text-center text-pos-muted text-sm"><LocalizedText source={"No sales data yet."} /></div>
           ) : (
             <div className="divide-y divide-pos-border">
@@ -109,7 +178,7 @@ export default function MerchantReports() {
                       </p>
                       <div className="flex sm:flex-col justify-between sm:text-right items-center sm:items-end">
                         <p className="text-sm font-semibold text-pos-text">
-                          {formatCurrency(revenue)}
+                          {formatCurrency(revenue, merchant.currency)}
                         </p>
                         <p className="text-xs text-pos-muted">{count}<LocalizedText source={" sales"} /></p>
                       </div>

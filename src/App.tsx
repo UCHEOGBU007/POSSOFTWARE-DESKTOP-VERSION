@@ -174,12 +174,21 @@ function AppInner() {
 
   if (isLoading) {
     return (
-      <div className="fixed inset-0 bg-pos-bg flex items-center justify-center z-50">
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-pos-bg"
+      >
         <div className="text-center">
-          <div className="w-12 h-12 rounded-2xl bg-blue-600 flex items-center justify-center mx-auto mb-4">
-            <img src={logo} alt="Logo" className="h-50 w-50" />
+          <div className="relative mx-auto mb-4 h-16 w-16">
+            <span className="stockura-loader-ring absolute inset-0 rounded-full border-2 border-blue-500/20 border-t-blue-400 border-r-blue-300/70" />
+            <span className="absolute inset-2 flex items-center justify-center rounded-full border border-pos-border bg-pos-card shadow-lg shadow-blue-950/20">
+              <img src={logo} alt="" className="h-7 w-7 object-contain" />
+            </span>
           </div>
-          <p className="text-pos-muted text-xs mt-1">{t("loading")}</p>
+          <p className="text-sm font-medium tracking-wide text-pos-muted">
+            {t("loading")}
+          </p>
         </div>
       </div>
     );

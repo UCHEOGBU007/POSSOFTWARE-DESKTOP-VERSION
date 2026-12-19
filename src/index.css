@@ -90,6 +90,24 @@ select option {
   animation: slide-in-from-right-4 0.3s ease-out;
 }
 
+.stockura-loader-ring,
+.stockura-inline-loader {
+  animation: stockura-loader-spin 1.8s linear infinite;
+}
+
+@keyframes stockura-loader-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stockura-loader-ring,
+  .stockura-inline-loader {
+    animation: none;
+  }
+}
+
 @media print {
   .no-print {
     display: none !important;

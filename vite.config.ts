@@ -4,6 +4,26 @@ import tailwindcss from "@tailwindcss/vite";
 import path from "node:path";
 import { readdirSync, writeFileSync } from "node:fs";
 
+const pdfDependencies = [
+  "jspdf",
+  "jspdf-autotable",
+  "canvg",
+  "core-js",
+  "css-line-break",
+  "dompurify",
+  "fast-png",
+  "fflate",
+  "html2canvas",
+  "iobuffer",
+  "pako",
+  "raf",
+  "regenerator-runtime",
+  "rgbcolor",
+  "stackblur-canvas",
+  "svg-pathdata",
+  "text-segmentation",
+];
+
 function offlineShellPlugin(): Plugin {
   return {
     name: "offline-shell",
@@ -89,6 +109,13 @@ export default defineConfig(({ mode }) => {
         manualChunks(id) {
           // Packs heavy third-party framework code into its own cached file
           if (id.includes("node_modules")) {
+            if (
+              pdfDependencies.some((dependency) =>
+                id.includes(`/node_modules/${dependency}/`),
+              )
+            ) {
+              return "vendor-pdf";
+            }
             if (
               id.includes("react") ||
               id.includes("react-dom") ||

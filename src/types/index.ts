@@ -35,8 +35,8 @@ export const BILLING_PLANS: Record<PlanCode, BillingPlan> = {
   starter: {
     planCode: "starter",
     name: "STOCKURA Starter",
-    monthlyPrice: 149_000,
-    annualPrice: 1_490_000,
+    monthlyPrice: 550_000,
+    annualPrice: 5_500_000,
     maxOutlets: 1,
     overagePriceMonthly: 0,
     features: ["Point of sale", "Inventory", "Sales reports"],
@@ -44,8 +44,8 @@ export const BILLING_PLANS: Record<PlanCode, BillingPlan> = {
   business: {
     planCode: "business",
     name: "STOCKURA Business",
-    monthlyPrice: 699_000,
-    annualPrice: 6_990_000,
+    monthlyPrice: 2_700_000,
+    annualPrice: 27_000_000,
     maxOutlets: 5,
     overagePriceMonthly: 0,
     features: [
@@ -57,8 +57,8 @@ export const BILLING_PLANS: Record<PlanCode, BillingPlan> = {
   growth: {
     planCode: "growth",
     name: "STOCKURA Growth",
-    monthlyPrice: 2_490_000,
-    annualPrice: 24_900_000,
+    monthlyPrice: 10_500_000,
+    annualPrice: 105_000_000,
     maxOutlets: 20,
     overagePriceMonthly: 0,
     features: [
@@ -70,8 +70,8 @@ export const BILLING_PLANS: Record<PlanCode, BillingPlan> = {
   enterprise: {
     planCode: "enterprise",
     name: "STOCKURA Enterprise 50",
-    monthlyPrice: 14_900_000,
-    annualPrice: 149_000_000,
+    monthlyPrice: 26_500_000,
+    annualPrice: 265_000_000,
     maxOutlets: 50,
     overagePriceMonthly: 199_000,
     features: [

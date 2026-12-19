@@ -29,7 +29,7 @@ export default function MerchantSettings() {
     email: merchant.email,
     phone: merchant.phone,
     address: merchant.address ?? "",
-    currency: merchant.currency,
+    currency: merchant.currency || "IDR",
     taxRate: merchant.taxRate.toString(), // Convert numeric tax rate to string for input handling
   });
 
@@ -123,7 +123,7 @@ export default function MerchantSettings() {
                 { value: "USD", label: "USD — US Dollar" },
                 { value: "GBP", label: "GBP — British Pound" },
                 { value: "GHS", label: "GHS — Ghanaian Cedi" },
-                { value: "IDR", label: "IDR — Indonesian Rupiah" },
+                { value: "IDR", label: "IDR — Indonesian Rupiah (Rp)" },
               ]}
             />
             <Input

@@ -6,24 +6,64 @@ import {
   Users,
   AlertCircle,
   ArrowRight,
-  RefreshCw,
+  LoaderCircle,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { db } from "@/db/database";
 import { getSupabaseConfigStatus, supabase } from "@/lib/supabase";
+import {
+  loadCompletedMerchantSales,
+  loadMerchantOutlets,
+} from "@/lib/merchantAnalytics";
 import Header from "@/components/layout/Header";
 import { StatCard } from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
 import {
   formatCurrency,
   formatDateShort,
+  getTodayLocalDate,
   getTodayStart,
 } from "@/utils/helpers";
 import type { Outlet, Sale } from "@/types";
 import { TIER_LIMITS } from "@/types";
 import LocalizedText from "@/components/ui/LocalizedText";
 import { translateText } from "@/contexts/LanguageContext";
+
+function sameOutletSummaries(current: Outlet[], next: Outlet[]) {
+  return (
+    current.length === next.length &&
+    current.every((outlet, index) => {
+      const candidate = next[index];
+      return (
+        outlet.id === candidate.id &&
+        outlet.name === candidate.name &&
+        outlet.address === candidate.address &&
+        outlet.isActive === candidate.isActive &&
+        outlet.currency === candidate.currency
+      );
+    })
+  );
+}
+
+function sameRecentSales(current: Sale[], next: Sale[]) {
+  return (
+    current.length === next.length &&
+    current.every((sale, index) => {
+      const candidate = next[index];
+      return (
+        sale.id === candidate.id &&
+        sale.receiptNumber === candidate.receiptNumber &&
+        sale.total === candidate.total &&
+        sale.createdAt === candidate.createdAt &&
+        sale.status === candidate.status &&
+        sale.outletId === candidate.outletId &&
+        sale.staffName === candidate.staffName &&
+        sale.items?.length === candidate.items?.length
+      );
+    })
+  );
+}
 
 /**
  * MerchantDashboard Component
@@ -45,70 +85,51 @@ export default function MerchantDashboard() {
   const [refundBurst, setRefundBurst] = useState(0);
   const [productDeleteBurst, setProductDeleteBurst] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   // Fetch metrics and operational data from IndexedDB when merchant ID changes
   useEffect(() => {
     if (!merchant?.id) return;
 
     let isMounted = true;
+    let requestInFlight = false;
 
     const loadDashboardData = async () => {
-      setLoading(true);
+      if (requestInFlight || !isMounted) return;
+      requestInFlight = true;
       try {
         // Cloud data is authoritative so a merchant sees sales, inventory and
         // expenses entered by every outlet/device, not just this browser cache.
         const { isConfigured } = getSupabaseConfigStatus();
-        let outs: Outlet[];
-        if (isConfigured) {
-          const { data, error } = await supabase
-            .from("outlets")
-            .select("*")
-            .eq("merchant_id", merchant.id);
-          if (error) throw error;
-          outs = (data ?? []).map((row: any) => ({
-            id: row.id,
-            merchantId: row.merchant_id,
-            outletCode: row.outlet_code,
-            name: row.name,
-            address: row.address,
-            phone: row.phone,
-            currency: row.currency,
-            taxRate: Number(row.tax_rate ?? merchant.taxRate ?? 7.5),
-            pin: "",
-            isActive: row.is_active,
-            taxEnabled: row.tax_enabled,
-            receiptFooter: row.receipt_footer,
-            createdAt: row.created_at,
-            updatedAt: row.updated_at,
-            syncStatus: "synced" as const,
-          }));
-          await db.outlets.bulkPut(outs);
-        } else {
-          outs = await db.outlets
-            .where("merchantId")
-            .equals(merchant.id)
-            .toArray();
-        }
+        const outs = await loadMerchantOutlets(
+          merchant.id,
+          merchant.currency,
+          merchant.taxRate,
+        );
 
         if (!isMounted) return;
-        setOutlets(outs);
+        setOutlets((current) =>
+          sameOutletSummaries(current, outs) ? current : outs,
+        );
 
         const outletIds = outs.map((o) => o.id);
 
         // If no outlets exist, reset counts to zero and skip further querying
         if (outletIds.length === 0) {
-          setRecentSales([]);
+          setRecentSales((current) => (current.length === 0 ? current : []));
           setTodayRevenue(0);
           setTotalProducts(0);
           setTotalCustomers(0);
           setTodayExpenses(0);
           setRefundBurst(0);
           setProductDeleteBurst(0);
+          setLoadError(false);
           setLoading(false);
           return;
         }
 
         const todayStart = getTodayStart();
+        const todayDate = getTodayLocalDate();
         const tenMinutesAgo = new Date(
           Date.now() - 10 * 60 * 1000,
         ).toISOString();
@@ -157,14 +178,9 @@ export default function MerchantDashboard() {
         let custsCount: number;
         let expenseTotal: number;
         if (isConfigured) {
-          const [salesResult, productsResult, customersResult, expensesResult] =
+          const [sales, productsResult, customersResult, expensesResult] =
             await Promise.all([
-              supabase
-                .from("sales")
-                .select("*")
-                .in("outlet_id", outletIds)
-                .eq("status", "completed")
-                .gte("created_at", todayStart),
+              loadCompletedMerchantSales(outletIds, todayStart),
               supabase
                 .from("products")
                 .select("id", { count: "exact", head: true })
@@ -177,42 +193,19 @@ export default function MerchantDashboard() {
                 .from("expenses")
                 .select("amount")
                 .in("outlet_id", outletIds)
-                .gte("expense_date", todayStart.slice(0, 10)),
+                .gte("expense_date", todayDate),
             ]);
           if (
-            salesResult.error ||
             productsResult.error ||
             customersResult.error ||
             expensesResult.error
           )
             throw (
-              salesResult.error ||
               productsResult.error ||
               customersResult.error ||
               expensesResult.error
             );
-          todaySales = (salesResult.data ?? []).map((row: any) => ({
-            id: row.id,
-            outletId: row.outlet_id,
-            receiptNumber: row.receipt_number,
-            items: row.items,
-            subtotal: Number(row.subtotal),
-            taxAmount: Number(row.tax_amount),
-            discountAmount: Number(row.discount_amount),
-            total: Number(row.total),
-            amountPaid: Number(row.amount_paid),
-            change: Number(row.change),
-            paymentMethod: row.payment_method,
-            status: row.status,
-            customerId: row.customer_id,
-            customerName: row.customer_name,
-            staffId: row.staff_id,
-            staffName: row.staff_name,
-            note: row.note,
-            createdAt: row.created_at,
-            syncStatus: "synced" as const,
-          }));
-          await db.sales.bulkPut(todaySales);
+          todaySales = sales;
           prodsCount = productsResult.count ?? 0;
           custsCount = customersResult.count ?? 0;
           expenseTotal = (expensesResult.data ?? []).reduce(
@@ -221,13 +214,7 @@ export default function MerchantDashboard() {
             0,
           );
         } else {
-          todaySales = await db.sales
-            .where("outletId")
-            .anyOf(outletIds)
-            .filter(
-              (s) => s.createdAt >= todayStart && s.status === "completed",
-            )
-            .toArray();
+          todaySales = await loadCompletedMerchantSales(outletIds, todayStart);
           [prodsCount, custsCount] = await Promise.all([
             db.products.where("outletId").anyOf(outletIds).count(),
             db.customers.where("outletId").anyOf(outletIds).count(),
@@ -236,7 +223,7 @@ export default function MerchantDashboard() {
             await db.expenses
               .where("outletId")
               .anyOf(outletIds)
-              .filter((expense) => expense.date >= todayStart.slice(0, 10))
+              .filter((expense) => expense.date >= todayDate)
               .toArray()
           ).reduce((sum, expense) => sum + expense.amount, 0);
         }
@@ -253,13 +240,19 @@ export default function MerchantDashboard() {
 
         // Update dashboard state with aggregated database query results
         setTodayRevenue(revenue);
-        setRecentSales(sortedSales.slice(0, 5)); // Keep only the 5 most recent sales
+        const nextRecentSales = sortedSales.slice(0, 5);
+        setRecentSales((current) =>
+          sameRecentSales(current, nextRecentSales) ? current : nextRecentSales,
+        );
         setTotalProducts(prodsCount);
         setTotalCustomers(custsCount);
         setTodayExpenses(expenseTotal);
+        setLoadError(false);
       } catch (error) {
         console.error("Error loading dashboard data:", error);
+        if (isMounted) setLoadError(true);
       } finally {
+        requestInFlight = false;
         if (isMounted) setLoading(false);
       }
     };
@@ -272,7 +265,7 @@ export default function MerchantDashboard() {
       isMounted = false;
       window.clearInterval(refreshTimer);
     };
-  }, [merchant?.id]);
+  }, [merchant?.id, merchant?.currency, merchant?.taxRate]);
 
   // Compute whether subscription is expiring within a 7-day window
   const isExpiringSoon = useMemo(() => {
@@ -286,7 +279,9 @@ export default function MerchantDashboard() {
   if (!merchant) {
     return (
       <div className="flex items-center justify-center min-h-[60vh] text-pos-muted text-sm gap-2">
-        <RefreshCw size={18} className="animate-spin text-blue-500" /><LocalizedText source={"Loading merchant session..."} /></div>
+        <LoaderCircle size={18} className="stockura-inline-loader text-blue-500" />
+        <LocalizedText source={"Loading merchant session..."} />
+      </div>
     );
   }
 
@@ -298,6 +293,10 @@ export default function MerchantDashboard() {
 
   // Count currently active outlets
   const activeOutletsCount = outlets.filter((o) => o.isActive).length;
+  const currencyMismatch = outlets.some(
+    (outlet) =>
+      outlet.currency && outlet.currency !== merchant.currency,
+  );
 
   return (
     <div>
@@ -308,6 +307,26 @@ export default function MerchantDashboard() {
       />
 
       <div className="p-4 sm:p-6 space-y-6">
+        {loadError && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-300"
+          >
+            <LocalizedText source={"Dashboard data could not be refreshed. Showing the most recent available figures."} />
+          </div>
+        )}
+        {currencyMismatch && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-300"
+          >
+            <LocalizedText source={"Outlet currency settings differ from your merchant currency. Totals are shown in"} />
+            {translateText(" ")}
+            <strong>{merchant.currency}</strong>
+            {translateText(". ")}
+            <LocalizedText source={"No currency conversion is applied. Save merchant settings to synchronize all outlets."} />
+          </div>
+        )}
         {/* Subscription Renewal Alert Banner */}
         {isExpiringSoon && (
           <div className="flex items-start sm:items-center gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 text-sm">
@@ -405,7 +424,9 @@ export default function MerchantDashboard() {
 
             {loading ? (
               <div className="py-12 text-center text-pos-muted text-sm flex items-center justify-center gap-2">
-                <RefreshCw size={16} className="animate-spin text-blue-400" /><LocalizedText source={"Loading transactions..."} /></div>
+                <LoaderCircle size={16} className="stockura-inline-loader text-blue-400" />
+                <LocalizedText source={"Loading transactions..."} />
+              </div>
             ) : recentSales.length === 0 ? (
               <div className="py-12 text-center text-pos-muted text-sm"><LocalizedText source={"No sales recorded today."} /></div>
             ) : (

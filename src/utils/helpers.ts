@@ -30,12 +30,9 @@ const currencyLocales: Record<string, string> = {
 
 export const formatCurrency = (amount: number, currency = "IDR"): string => {
   const locale = currencyLocales[currency] ?? "en-US";
-  const fractionDigits = 2;
   return new Intl.NumberFormat(locale, {
     style: "currency",
     currency,
-    minimumFractionDigits: fractionDigits,
-    maximumFractionDigits: fractionDigits,
   }).format(amount);
 };
 
@@ -93,6 +90,13 @@ export const getTodayStart = (): string => {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
   return d.toISOString();
+};
+
+export const getTodayLocalDate = (): string => {
+  const date = new Date();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
 };
 
 export const getMonthStart = (): string => {

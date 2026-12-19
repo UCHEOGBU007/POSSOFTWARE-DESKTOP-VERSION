@@ -327,6 +327,8 @@ export default function OutletsPage() {
           pin: "",
           isActive: true,
           taxEnabled: form.taxEnabled,
+          currency: merchant.currency,
+          taxRate: merchant.taxRate,
           receiptFooter: form.receiptFooter.trim(),
           createdAt: now,
           updatedAt: now,

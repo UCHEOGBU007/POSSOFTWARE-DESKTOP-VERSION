@@ -54,9 +54,15 @@ export default function OutletSettings() {
               <p className="text-pos-text">{outlet.phone || "—"}</p>
             </div>
             <div>
+              <p className="text-pos-muted text-xs mb-1"><LocalizedText source={"Currency"} /></p>
+              <p className="text-pos-text">{outlet.currency ?? "IDR"}</p>
+            </div>
+            <div>
               <p className="text-pos-muted text-xs mb-1"><LocalizedText source={"Tax"} /></p>
               <p className="text-pos-text">
-                {outlet.taxEnabled ? "Enabled (7.5% VAT)" : "Disabled"}
+                {outlet.taxEnabled
+                  ? `Enabled (${outlet.taxRate ?? 7.5}% VAT)`
+                  : "Disabled"}
               </p>
             </div>
           </div>
